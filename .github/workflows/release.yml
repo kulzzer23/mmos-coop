@@ -1,0 +1,33 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run tests
+        run: node --test test/*.test.cjs
+      - name: Build release archive
+        run: |
+          set -e
+          folder="mmos-coop-release"
+          mkdir -p "dist/$folder"
+          cp -r src tools test PLAY.md README.md LICENSE Start-MMOS-Co-op.cmd Launch-Local-Test.cmd Launch.ps1 "dist/$folder/"
+          cd dist
+          zip -r "../mmos-coop-release-${GITHUB_REF_NAME}.zip" "$folder"
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: mmos-coop-release-*.zip
+          generate_release_notes: true

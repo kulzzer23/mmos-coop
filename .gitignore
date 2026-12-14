@@ -1,0 +1,32 @@
+# Isolated patched game copies (never commit game files)
+runtime/
+runtime-*/
+*.asar
+*.asar.original
+*.exe
+*.dll
+*.node
+*.pak
+*.bin
+
+# Private profiles, saves, logs and diagnostics
+profiles/
+local/
+local-test-last.json
+.local-test-launch.lock
+coop.log
+coop-diagnostic.json
+
+# Local handoff notes with machine-specific paths
+CONTINUE-HERE.md
+
+# Local QA artifacts
+qa-*.json
+qa-report.json
+
+# Dependencies and editor files
+node_modules/
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/
