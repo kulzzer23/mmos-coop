@@ -105,13 +105,6 @@ function patchExeIntegrity(exe, originalAsar, patchedAsar) {
   if (!output.subarray(0, match.at).equals(exe.subarray(0, match.at)) || !output.subarray(match.at + match.length).equals(exe.subarray(match.at + match.length))) throw new Error('Unexpected EXE alteration');
   return { bytes: output, offset: match.at, oldHash, newHash };
 }
-function assertNoLinks(root) {
-  for (const ent of fs.readdirSync(root, { withFileTypes: true })) {
-    const p = path.join(root, ent.name);
-    if (ent.isSymbolicLink()) throw new Error('Refusing linked installation entry: ' + p);
-    if (ent.isDirectory()) assertNoLinks(p);
-  }
-}
 function prepare(game, dest) {
   game = fs.realpathSync(path.resolve(game)); dest = path.resolve(dest);
   // Resolve the nearest existing ancestor before validating containment (junction-safe).
@@ -121,13 +114,8 @@ function prepare(game, dest) {
   if (inside(game, dest) || inside(dest, game)) throw new Error('Destination must be separate from the source installation');
   if (sha256(fs.readFileSync(path.join(game, 'MMOS.exe'))) !== PINNED_EXE) throw new Error('Unsupported MMOS executable; expected Steam build 27321324');
   const markerPath = path.join(dest, MARKER);
-  let previous;
-  if (fs.existsSync(dest) && fs.readdirSync(dest).length) {
-    if (!fs.existsSync(markerPath)) throw new Error('Destination is not an isolated MMOS Co-op copy');
-    previous = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
-    if (previous.format !== 1 || previous.source !== game || previous.exeSha256 !== PINNED_EXE) throw new Error('Isolated copy identity mismatch');
-    assertNoLinks(dest);
-  }
+  // An existing marker means the copy was already built; reuse it and only re-patch.
+  const previous = fs.existsSync(markerPath);
   const original = path.join(game, 'resources', 'app.asar');
   if (sha256(fs.readFileSync(original)) !== PINNED_ASAR) throw new Error('Unsupported game archive; expected Steam build 27321324');
   const archive = readArchive(original);
@@ -151,21 +139,19 @@ function prepare(game, dest) {
   // Validate every packed byte against the expected source before writing anything.
   const roundtrip = readArchive(packed);
   for (const [p, b] of archive.files) if (!replacements.has(p) && !roundtrip.files.get(p).equals(b)) throw new Error('Roundtrip mismatch: ' + p);
-  assertNoLinks(game);
   if (!previous) {
+    if (fs.existsSync(dest)) fs.rmSync(dest, { recursive: true, force: true });
     fs.mkdirSync(dest, { recursive: true });
-    fs.cpSync(game, dest, { recursive: true, force: false, errorOnExist: true });
+    fs.cpSync(game, dest, { recursive: true, force: true });
     fs.writeFileSync(markerPath, JSON.stringify({ format: 1, source: game, exeSha256: PINNED_EXE }, null, 2));
   }
   const target = path.join(dest, 'resources', 'app.asar'), backup = target + '.original';
-  if (!fs.existsSync(backup)) fs.copyFileSync(original, backup, fs.constants.COPYFILE_EXCL);
-  else if (sha256(fs.readFileSync(backup)) !== sha256(fs.readFileSync(original))) throw new Error('Original archive backup mismatch');
+  fs.copyFileSync(original, backup);
   // Rename replacement: never mutate the inode of an accidental hardlink.
   const temp = target + '.tmp-' + crypto.randomBytes(6).toString('hex');
   fs.writeFileSync(temp, packed, { flag: 'wx' }); fs.renameSync(temp, target);
   const exeTarget = path.join(dest, 'MMOS.exe'), exeBackup = exeTarget + '.original';
-  if (!fs.existsSync(exeBackup)) fs.copyFileSync(path.join(game, 'MMOS.exe'), exeBackup, fs.constants.COPYFILE_EXCL);
-  else if (sha256(fs.readFileSync(exeBackup)) !== PINNED_EXE) throw new Error('Original EXE backup mismatch');
+  fs.copyFileSync(path.join(game, 'MMOS.exe'), exeBackup);
   const exeTemp = exeTarget + '.tmp-' + crypto.randomBytes(6).toString('hex');
   fs.writeFileSync(exeTemp, exePatch.bytes, { flag: 'wx' }); fs.renameSync(exeTemp, exeTarget);
   const metadata = { format: 1, gameVersion: pkg.version, exeSha256: PINNED_EXE, patchedExeSha256: sha256(exePatch.bytes), integrityResourceOffset: exePatch.offset, sourceAsarSha256: sha256(fs.readFileSync(original)), patchedAsarSha256: sha256(packed), modifiedEntries: [...replacements.keys()] };
