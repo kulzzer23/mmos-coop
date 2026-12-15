@@ -1,4 +1,4 @@
-// Injected in the game's module scope. Build 27321324 only.
+// Injected in the game's module scope. Build 1.0.1 only.
 // Checkpoints use the native save format: transient encounters are NOT preserved.
 {
   const originalApi = useGameStore.getState().api;
@@ -58,7 +58,7 @@
         this.onCommand('setPvpMapStatus',[id,'open']);
         return true;
       }
-      return Hw(sim.ctx,id,'open');
+      return d4(sim.ctx,id,'open');
     },
     withEditorState(session, fn) {
       const store = useGameStore.getState(), previous = {};
@@ -94,21 +94,21 @@
       writeBootIntent({type:'new',gameId:game.id,seed,name:'Co-op QA',difficulty:'classic',worldSize});
       location.reload();
     },
-    snapshot() { return JSON.parse(JSON.stringify(oq(sim.ctx))); },
+    snapshot() { return JSON.parse(JSON.stringify(eb(sim.ctx))); },
     apply(data) {
-      I0(data);
+      dy(data);
       if (data.grid.width > sim.ctx.grid.width || data.grid.height > sim.ctx.grid.height)
         throw new Error('Host world exceeds client grid; restart client with matching dimensions');
       // Native loader expects an empty ECS world (it allocates/remaps every entity).
       // Keep ctx/clock/grid identities: renderer and input controllers capture them.
-      rB();
-      sim.ctx.world=jC();
+      se();
+      sim.ctx.world=ly();
       sim.ctx.names.clear();
       sim.ctx.paths.paths.clear();
-      // Hm appends to the live decoration list; a load must replace it, not double it.
+      // eP appends to the live decoration list; a load must replace it, not double it.
       if(Array.isArray(sim.ctx.decorations))sim.ctx.decorations.length=0;
       else sim.ctx.decorations=[];
-      Hm(sim.ctx, structuredClone(data));
+      eP(sim.ctx, structuredClone(data));
       sim.ctx.events.drain();
       useGameStore.getState().setSnapshot({paused:clock.paused,speed:clock.speed});
       return this.summary();
@@ -117,7 +117,7 @@
       if(name==='@zonePoints') {
         if(!Array.isArray(args)||args.length!==2||!Number.isInteger(args[0])||!Array.isArray(args[1])||args[1].length<3||args[1].length>4096||
           args[1].some(p=>!p||!Number.isFinite(p.x)||!Number.isFinite(p.y)))throw new Error('Invalid zone polygon');
-        const result=Fl(sim.ctx,args[0],args[1]);
+        const result=E4(sim.ctx,args[0],args[1]);
         const store=useGameStore.getState();
         if(result.ok){
           store.setSnapshot({zones:buildZoneSnapshots(),zoneControls:buildZoneControlSnapshots(sim.ctx)});
@@ -129,14 +129,14 @@
         if(!Array.isArray(args)||args.length!==5)throw new Error('Invalid placement');
         const [kind,x,y,options,rotation]=args;
         if(typeof kind!=='string'||!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(rotation))throw new Error('Invalid placement coordinates');
-        const ok=rS(sim.ctx,kind,x,y,options,rotation);
+        const ok=bj(sim.ctx,kind,x,y,options,rotation);
         const store=useGameStore.getState();
         if(ok){
-          store.setSnapshot({money:sim.ctx.stats.money,pendingDock:q1()!==-1,
+          store.setSnapshot({money:sim.ctx.stats.money,pendingDock:iq()!==-1,
             factions:buildFactionSnapshots(),factionChoices:buildFactionChoices()});
           store.setPlacementHint('');
         }else{
-          const validation=uE(sim.ctx,kind,x,y,options);
+          const validation=G4(sim.ctx,kind,x,y,options);
           if(!validation.ok)store.setPlacementHint(placementHintText(validation.reason));
         }
         return ok;
@@ -331,7 +331,7 @@
   buildInput.callbacks.createZone=function(points){
     if(bridge.clientMode && bridge.onCommand && !dispatching){
       if(!bridge.acceptsCommands())return false;
-      const validation=Bv(sim.ctx,points);
+      const validation=ym(sim.ctx,points);
       if(!validation.ok){useGameStore.getState().setPlacementHint(placementHintText(validation.reason));return false;}
       bridge.onCommand('createZone',[points]);
       return true;

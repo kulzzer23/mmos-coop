@@ -201,7 +201,7 @@ ipcMain.handle('coop:import-single-player',async e=>{
 ipcMain.on('coop:diagnostic',(e,data)=>{
   if(!trusted(e)||e.sender!==renderer)return;
   try{
-    const text=JSON.stringify({recordedAt:new Date().toISOString(),build:'27321324-coop-0.6',data},null,2);
+    const text=JSON.stringify({recordedAt:new Date().toISOString(),build:'1.0.1-coop-0.7',data},null,2);
     if(text.length<=262144)fs.writeFileSync(path.join(profile,'coop-diagnostic.json'),text);
   }catch(error){event('error','Could not save co-op diagnostic');}
 });
@@ -219,7 +219,7 @@ ipcMain.handle('coop:connect',async(e,options)=>{
   if(!Number.isInteger(options.port)||options.port<1024||options.port>65535)throw new Error('Invalid port');
   renderer=e.sender;
   connecting=true;try { await transport.close();
-  const opts={host:options.host,port:options.port,token:options.token,build:'27321324-coop-0.6'};
+  const opts={host:options.host,port:options.port,token:options.token,build:'1.0.1-coop-0.7'};
   const result=await transport[options.mode](opts);mode=options.mode;return {mode,result};
   }finally{connecting=false;}
 });

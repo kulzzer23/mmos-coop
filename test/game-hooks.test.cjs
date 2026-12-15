@@ -23,8 +23,8 @@ function fixture(hookSource=source){
   finishDemolish:target=>demolished.push(target),
   sim:{ctx:{rng:{getState:()=>rng,setState:s=>rng=s},stats:{money:800},grid,decorations:[],instances:[{blueprint:{ground:[1,1],elevation:[0,0],decor:[],trees:[]}}],mobSpawners:[],items:{defs:[]},quests:{defs:[]}},step:()=>{}},
   __mmosCoopSession:{state:()=>({phase})},dispatchEvent(){},Event:class{},
-  Bv:(_ctx,points)=>({ok:points.length>=3,reason:'polygon'}),placementHintText:s=>s,placementOpts:()=>({faction:'Alliance'}),
-  rS:()=>true,q1:()=>-1,buildFactionSnapshots:()=>['Alliance'],buildFactionChoices:()=>['Alliance']};
+  ym:(_ctx,points)=>({ok:points.length>=3,reason:'polygon'}),G4:()=>({ok:true,reason:''}),placementHintText:s=>s,placementOpts:()=>({faction:'Alliance'}),
+  bj:()=>true,iq:()=>-1,buildFactionSnapshots:()=>['Alliance'],buildFactionChoices:()=>['Alliance']};
  vm.runInNewContext(hookSource,context);const g=context.__mmosCoopGame;
  g.clientMode=true;g.onCommand=(name,args)=>queued.push({name,args});
  return {g,api,callbacks,queued,snapshots,rng:()=>rng,items:()=>items,fail:()=>phase='failed',painted,decorated,demolished,grid,clock,instances:context.sim.ctx.instances};

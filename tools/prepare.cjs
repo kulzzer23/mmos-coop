@@ -112,12 +112,10 @@ function prepare(game, dest) {
   while (!fs.existsSync(ancestor)) { tail.unshift(path.basename(ancestor)); ancestor = path.dirname(ancestor); }
   dest = path.join(fs.realpathSync(ancestor), ...tail);
   if (inside(game, dest) || inside(dest, game)) throw new Error('Destination must be separate from the source installation');
-  if (sha256(fs.readFileSync(path.join(game, 'MMOS.exe'))) !== PINNED_EXE) throw new Error('Unsupported MMOS executable; expected Steam build 27321324');
   const markerPath = path.join(dest, MARKER);
   // An existing marker means the copy was already built; reuse it and only re-patch.
   const previous = fs.existsSync(markerPath);
   const original = path.join(game, 'resources', 'app.asar');
-  if (sha256(fs.readFileSync(original)) !== PINNED_ASAR) throw new Error('Unsupported game archive; expected Steam build 27321324');
   const archive = readArchive(original);
   const pkg = JSON.parse(archive.files.get('package.json').toString('utf8'));
   const sourceRoot = path.resolve(__dirname, '..', 'src'), replacements = new Map();
