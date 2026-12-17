@@ -3,7 +3,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 $outDir = Split-Path -Parent $repo
 $stage = Join-Path ([System.IO.Path]::GetTempPath()) 'mmos-release-stage'
 $root = Join-Path $stage 'mmos-coop-release'
-$zip = Join-Path $outDir 'mmos-coop-release-v0.6.1.zip'
+$zip = Join-Path $outDir 'mmos-coop-release-v0.7.1.zip'
 
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
 New-Item -ItemType Directory -Path (Join-Path $root 'src'), (Join-Path $root 'tools'), (Join-Path $root 'test') -Force | Out-Null

@@ -13,6 +13,14 @@ const crypto = require('node:crypto');
 const {EventEmitter} = require('node:events');
 const MAX_FRAME = 64 * 1024 * 1024;
 const MAX_PENDING = MAX_FRAME + 4;
+const MAX_HANDSHAKE_FRAME = 4096;
+const MAX_PENDING_PEERS = 4;
+const REJECTION = new Map([
+  ['protocol', 'Несовместимый сетевой протокол. Установите одинаковую версию мода.'],
+  ['build', 'Версии мода или игры различаются. Установите одинаковую сборку на обоих ПК.'],
+  ['password', 'Хост отклонил пароль. Проверьте пароль сессии.'],
+  ['busy', 'У хоста уже подключён партнёр. Освободите место и повторите Join.']
+]);
 const CLIENT_TYPES = new Set(['command','cursor','requestSnapshot','hash']);
 const HOST_TYPES = new Set(['state','snapshot','cursor','result','status','step']);
 class Transport extends EventEmitter {
@@ -26,7 +34,7 @@ class Transport extends EventEmitter {
   async host(options) {
     this.configure(options,'host');
     this.server = net.createServer(socket => {
-      if (this.peers.size >= 1) { socket.destroy(); return; }
+      if (this.peers.size >= MAX_PENDING_PEERS + 1) { socket.destroy(); return; }
       this.attach(socket);
     });
     this.server.on('error',e=>this.emit('error',e));
@@ -49,19 +57,30 @@ class Transport extends EventEmitter {
     const p={id:String(this.nextPeer++),socket,ready:false,header:Buffer.alloc(4),headerUsed:0,body:null,used:0,lastCommand:0,nextCommand:1};
     this.peers.set(p.id,p);
     socket.setNoDelay(true);
-    p.timer=setTimeout(()=>this.fail(p,'Handshake timeout'),5000);
+    p.timer=setTimeout(()=>this.fail(p,this.mode==='client'&&socket.connecting
+      ? 'Истекло время подключения TCP. Проверьте IP, порт, Radmin VPN и брандмауэр хоста.'
+      : 'TCP подключился, но хост не завершил handshake. Проверьте мод и порт хоста.'),10000);
     p.timer.unref();
-    socket.on('error',e=>this.emit('error',e));
-    socket.on('close',()=>{clearTimeout(p.timer);this.peers.delete(p.id);if(p.reject)p.reject(new Error('Connection closed before handshake'));this.emit('disconnect',p.id);});
+    socket.on('error',e=>{
+      if(p.ready) this.emit('error',e);
+      else if(p.reject) this.rejectPending(p,e);
+      else this.emit('handshake-failed',{address:socket.remoteAddress,reason:e.code||e.message});
+    });
+    socket.on('close',()=>{
+      clearTimeout(p.timer);
+      this.peers.delete(p.id);
+      if(p.reject) this.rejectPending(p,new Error('TCP подключился, но соединение закрылось до handshake. Проверьте порт и версию мода у хоста.'));
+      if(p.ready) this.emit('disconnect',p.id);
+    });
     socket.on('data',data=> {
       try {
         let pos=0;
-        while(pos<data.length && !socket.destroyed) {
+        while(pos<data.length && !socket.destroyed && !p.refused) {
           if(!p.body) {
             const n=Math.min(4-p.headerUsed,data.length-pos);data.copy(p.header,p.headerUsed,pos,pos+n);pos+=n;p.headerUsed+=n;
             if(p.headerUsed<4) continue;
             const size=p.header.readUInt32BE(0);
-            if(size===0 || size>MAX_FRAME) throw new Error('Invalid frame size');
+            if(size===0 || size>(p.ready?MAX_FRAME:MAX_HANDSHAKE_FRAME)) throw new Error('Invalid frame size');
             p.body=Buffer.allocUnsafe(size);p.used=0;
           }
           const n=Math.min(p.body.length-p.used,data.length-pos);data.copy(p.body,p.used,pos,pos+n);pos+=n;p.used+=n;
@@ -73,16 +92,38 @@ class Transport extends EventEmitter {
     });
     return p;
   }
-  fail(p,reason) {this.emit('error',new Error(reason));p.socket.destroy();}
+  rejectPending(p,error) {
+    p.reject(error);
+    p.reject=null;
+  }
+  fail(p,reason) {
+    const error=new Error(reason);
+    if(p.ready) this.emit('error',error);
+    else if(p.reject) this.rejectPending(p,error);
+    else this.emit('handshake-failed',{address:p.socket.remoteAddress,reason});
+    p.socket.destroy();
+  }
+  refuse(p,code) {
+    this.emit('handshake-failed',{address:p.socket.remoteAddress,reason:code});
+    this.write(p,{type:'reject',code});
+    p.refused=true;
+    p.socket.destroySoon();
+  }
   receive(p,m) {
     if(!m || typeof m!=='object' || Array.isArray(m)) throw new Error('Invalid message');
     if(!p.ready) {
       if(this.mode==='host') {
+        if(m.type!=='hello'||m.protocol!==1) return this.refuse(p,'protocol');
+        if(m.build!==this.options.build) return this.refuse(p,'build');
         const token=typeof m.token==='string'?m.token:'';
         const equal=crypto.timingSafeEqual(crypto.createHash('sha256').update(token).digest(),crypto.createHash('sha256').update(this.options.token).digest());
-        if(m.type!=='hello'||m.protocol!==1||m.build!==this.options.build||!equal) throw new Error('Handshake rejected');
+        if(!equal) return this.refuse(p,'password');
+        if([...this.peers.values()].some(peer=>peer.ready&&!peer.socket.destroyed)) return this.refuse(p,'busy');
         this.write(p,{type:'welcome',protocol:1,build:this.options.build});
-      } else if(m.type!=='welcome'||m.protocol!==1||m.build!==this.options.build) throw new Error('Handshake rejected');
+      } else {
+        if(m.type==='reject' && REJECTION.has(m.code)) throw new Error(REJECTION.get(m.code));
+        if(m.type!=='welcome'||m.protocol!==1||m.build!==this.options.build) throw new Error(REJECTION.get('protocol'));
+      }
       p.ready=true;clearTimeout(p.timer);if(p.resolve)p.resolve();p.reject=null;this.emit('peer',p.id);return;
     }
     const allowed=this.mode==='host'?CLIENT_TYPES:HOST_TYPES;

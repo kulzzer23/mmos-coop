@@ -23,7 +23,7 @@ async function pair(rendererSource=source){
   seats.push(seat(0),seat(1));
   const flush=()=>{let n=0;while(queue.length){assert(++n<1000);const {to,message}=queue.shift();seats[to].receive(message);}};
   await seats[0].session.connect({mode:'host',token:'1234567890123456'});
-  await seats[1].session.connect({mode:'join',token:'1234567890123456'});
+  await seats[1].session.connect({mode:'join',host:'127.0.0.1',token:'1234567890123456'});
   flush();
   assert(seats.every(s=>s.session.state().phase==='active'));
   return {host:seats[0],join:seats[1],flush};

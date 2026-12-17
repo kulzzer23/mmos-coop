@@ -13,6 +13,7 @@ app.setPath('appData',path.join(profile,'appdata'));
 fs.mkdirSync(app.getPath('appData'),{recursive:true});
 app.setPath('userData',profile);
 const transport=new Transport();
+const BUILD='1.0.1-coop-0.7';
 let renderer=null,mode='offline',connecting=false;
 const gamePage=pathToFileURL(path.join(__dirname,'../dist/index.html')).href;
 function isGamePage(url){return url.split(/[?#]/)[0]===gamePage;}
@@ -201,13 +202,31 @@ ipcMain.handle('coop:import-single-player',async e=>{
 ipcMain.on('coop:diagnostic',(e,data)=>{
   if(!trusted(e)||e.sender!==renderer)return;
   try{
-    const text=JSON.stringify({recordedAt:new Date().toISOString(),build:'1.0.1-coop-0.7',data},null,2);
+    const text=JSON.stringify({recordedAt:new Date().toISOString(),build:BUILD,data},null,2);
     if(text.length<=262144)fs.writeFileSync(path.join(profile,'coop-diagnostic.json'),text);
   }catch(error){event('error','Could not save co-op diagnostic');}
 });
 function event(type,data){if(renderer&&!renderer.isDestroyed())renderer.send('coop:event',{type,data});}
+function networkLog(action,details){
+  try{fs.appendFileSync(path.join(profile,'coop.log'),new Date().toISOString()+' [coop] '+action+' '+JSON.stringify(details)+'\n');}catch{}
+}
+const networkErrors=new Map([
+  ['EADDRNOTAVAIL','Адрес Host отсутствует на этом ПК. Укажите 0.0.0.0 или собственный IP Radmin VPN.'],
+  ['EADDRINUSE','Порт занят на этом ПК. Закройте другой хост или выберите другой порт на обоих ПК.'],
+  ['EACCES','Windows запретила использовать порт. Выберите другой порт на обоих ПК.'],
+  ['ECONNREFUSED','TCP-соединение отклонено. Убедитесь, что друг нажал Host и указал этот порт.'],
+  ['ECONNRESET','TCP-соединение сброшено. Проверьте порт и версию мода у хоста.'],
+  ['ETIMEDOUT','Истекло время подключения TCP. Проверьте Radmin VPN и брандмауэр хоста.'],
+  ['ENETUNREACH','Нет маршрута до хоста. Проверьте, что оба ПК подключены к одной сети Radmin VPN.'],
+  ['EHOSTUNREACH','Хост недоступен. Проверьте адрес и статус друга в Radmin VPN.'],
+  ['ENOTFOUND','Адрес хоста не найден. Введите IPv4 хоста из Radmin VPN.']
+]);
 transport.on('message',(message,peerId)=>event('message',{message,peerId}));
-transport.on('peer',peerId=>event('peer',peerId));
+transport.on('peer',peerId=>{
+  networkLog('handshake-ok',{mode:transport.mode,address:transport.peers.get(peerId)?.socket.remoteAddress});
+  event('peer',peerId);
+});
+transport.on('handshake-failed',details=>networkLog('handshake-failed',details));
 transport.on('disconnect',peerId=>event('disconnect',peerId));
 transport.on('error',e=>event('error',String(e.message)));
 ipcMain.handle('coop:connect',async(e,options)=>{
@@ -218,9 +237,21 @@ ipcMain.handle('coop:connect',async(e,options)=>{
   if(typeof options.host!=='string'||!options.host.length||options.host.length>253||!/^[a-zA-Z0-9.:_-]+$/.test(options.host))throw new Error('Invalid host address');
   if(!Number.isInteger(options.port)||options.port<1024||options.port>65535)throw new Error('Invalid port');
   renderer=e.sender;
-  connecting=true;try { await transport.close();
-  const opts={host:options.host,port:options.port,token:options.token,build:'1.0.1-coop-0.7'};
-  const result=await transport[options.mode](opts);mode=options.mode;return {mode,result};
+  const endpoint={host:options.host,port:options.port};
+  connecting=true;
+  try{
+    await transport.close();
+    networkLog(options.mode+'-start',{...endpoint,build:BUILD});
+    const result=await transport[options.mode]({...endpoint,token:options.token,build:BUILD});
+    mode=options.mode;
+    if(mode==='host')networkLog('listening',result);
+    return {mode,result};
+  }catch(error){
+    networkLog(options.mode+'-failed',{...endpoint,code:error.code,message:error.message});
+    await transport.close();
+    mode='offline';
+    const detail=networkErrors.get(error.code)||error.message;
+    return {error:endpoint.host+' / TCP '+endpoint.port+' — '+detail};
   }finally{connecting=false;}
 });
 ipcMain.on('coop:send',(e,message,peerId)=>{if(!trusted(e)||e.sender!==renderer)return;try{transport.send(message,peerId);}catch(err){event('error',String(err.message));}});

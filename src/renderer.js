@@ -16,7 +16,7 @@
 
   const panel = document.createElement('div');
   panel.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:2147483646;color:#e6eee9;font:13px system-ui;pointer-events:auto';
-  panel.innerHTML = '<button data-toggle>Co-op</button><section hidden style="width:265px;padding:12px;margin-top:4px;background:#182721;border:1px solid #526658;border-radius:8px"><strong>Co-op experiment</strong><p>Open a new sandbox of the same size on both PCs.</p><label>IP <input data-host value="127.0.0.1" size="16"></label><br><label>Port <input data-port type="number" value="47000" min="1024" max="65535"></label><br><label>Password <input data-token type="password" minlength="4" size="14"></label><p><button data-start>Host</button> <button data-join>Join</button> <button data-stop>Stop</button></p><p><button data-steam>Steam-пригласить</button> <button data-saves>Сохранения…</button></p><div role="status">Offline</div></section>';
+  panel.innerHTML = '<button data-toggle>Co-op</button><section hidden style="width:285px;padding:12px;margin-top:4px;background:#182721;border:1px solid #526658;border-radius:8px"><strong>Co-op 0.7.1</strong><p>Откройте Sandbox на обоих ПК. При входе загрузится мир хоста.</p><label>Host: свой IP <input data-bind value="0.0.0.0" size="14"></label><br><label>Join: IP хоста <input data-host placeholder="IP из Radmin VPN" size="14"></label><br><label>Port <input data-port type="number" value="47000" min="1024" max="65535"></label><br><label>Password <input data-token type="password" minlength="4" size="14"></label><p><button data-start>Host</button> <button data-join>Join</button> <button data-stop>Stop</button></p><p><button data-steam>Steam-пригласить</button> <button data-saves>Сохранения…</button></p><div role="status">Offline</div></section>';
   document.body.append(panel);
   const find = selector => panel.querySelector(selector);
   find('[data-toggle]').onclick = () => { find('section').hidden = !find('section').hidden; };
@@ -95,7 +95,7 @@
         catch (error) { note.textContent = 'Размер мира: ' + String(error.message || error); return; }
         location.reload(); return;
       }
-      const options = {mode:'host', host:find('[data-host]').value.trim(), port:Number(find('[data-port]').value), token:find('[data-token]').value};
+      const options = panelOptions('host');
       if (!Number.isInteger(options.port) || options.port < 1024 || options.port > 65535 || options.token.length < 4) {
         note.textContent = 'Проверьте порт и пароль (минимум 4 символа).';
         return;
@@ -378,21 +378,34 @@
   async function connect(options) {
     if (mode !== 'offline') throw new Error('Stop the current session first');
     if (!game() || game().summary().menu) throw new Error('Open a new sandbox first');
-    if (!['host','join'].includes(options.mode) || typeof options.token !== 'string' || options.token.length < 4)
-      throw new Error('Use a session password of at least 4 characters');
+    if (!['host','join'].includes(options.mode)) throw new Error('Неизвестный режим Co-op.');
+    if (typeof options.token !== 'string' || options.token.length < 4 || options.token.length > 128)
+      throw new Error('Пароль сессии должен содержать от 4 до 128 символов.');
+    if (options.mode === 'join' && (!options.host || ['0.0.0.0','::'].includes(options.host)))
+      throw new Error('Введите IP хоста из Radmin VPN или локальной сети.');
     mode = options.mode; phase = 'waiting'; peer = null; seq = 0;
     acknowledgedSeq = -1; lastAcknowledgementAt = performance.now(); summaries.clear();
     recentSteps.length=0; mismatch=null;
     game().onCommand = command; game().onCommandAsync = commandAsync; game().clientMode = true;
     try {
-      await wire.connect(options);
+      const connection = await wire.connect(options);
+      if (connection?.error) throw new Error(connection.error);
       if (mode !== options.mode || phase !== 'waiting') return;
-      status(mode === 'host' ? 'Waiting for partner…' : 'Requesting shared world…');
+      const endpoint = connection?.result;
+      status(mode === 'host'
+        ? 'Ожидание партнёра' + (endpoint ? ' · ' + endpoint.address + ' / TCP ' + endpoint.port : '') + '…'
+        : 'Загружаем мир хоста…');
       if (mode === 'join') {
         checkpointTimer = setTimeout(()=>fail('Host checkpoint timed out'), 10000);
         wire.send({type:'requestSnapshot'});
       }
-    } catch (error) { fail(error,false); throw error; }
+    } catch (error) {
+      if (mode === options.mode && phase === 'waiting') {
+        mode = 'offline'; phase = 'offline'; freeze(); peer = null;
+        game().clientMode = false; game().onCommand = null; game().onCommandAsync = null;
+      }
+      throw error;
+    }
   }
   async function stop() {
     mode = 'offline'; phase = 'offline'; freeze(); summaries.clear(); peer = null;
@@ -400,10 +413,11 @@
     if (game()) { game().clientMode = false; game().onCommand = null; game().onCommandAsync = null; }
     status('Offline');
   }
-  const start = mode => {
-    const options = {mode,host:find('[data-host]').value.trim(),port:Number(find('[data-port]').value),token:find('[data-token]').value};
-    connect(options).catch(error => status(String(error.message || error)));
-  };
+  function panelOptions(mode) {
+    const host = mode === 'host' ? find('[data-bind]').value.trim() || '0.0.0.0' : find('[data-host]').value.trim();
+    return {mode,host,port:Number(find('[data-port]').value),token:find('[data-token]').value};
+  }
+  const start = mode => connect(panelOptions(mode)).catch(error => status(String(error.message || error)));
   find('[data-start]').onclick = () => start('host');
   find('[data-join]').onclick = () => start('join');
   find('[data-stop]').onclick = () => stop().catch(error => status(String(error.message || error)));
@@ -411,9 +425,7 @@
   find('[data-steam]').onclick = () => steamInvite().catch(error => status(String(error.message || error)));
   async function steamInvite() {
     if (!game() || game().summary().menu) throw new Error('Сначала откройте Sandbox');
-    const entered = find('[data-host]').value.trim();
-    const listenHost = (!entered || entered === '127.0.0.1' || entered === 'localhost') ? '0.0.0.0' : entered;
-    const options = {mode:'host', host:listenHost, port:Number(find('[data-port]').value), token:find('[data-token]').value};
+    const options = panelOptions('host');
     if (mode === 'offline') await connect(options);
     const result = await wire.steamHost({port:options.port, token:options.token, worldSize:game().summary().worldWidth});
     status('Steam-лобби создано. Пригласите друга в Steam. Ваш адрес: ' + result.host + ':' + result.port);

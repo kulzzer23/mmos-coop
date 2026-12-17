@@ -9,7 +9,7 @@ test('four-character password connects; shorter passwords and wrong password are
  const host=new Transport(),client=new Transport();t.after(()=>Promise.all([client.close(),host.close()]));
  await assert.rejects(host.host({...opts,token:'123',port:0}),/at least 4/);
  const addr=await host.host({...opts,token:'1234',port:0});
- await assert.rejects(client.join({...opts,token:'1235',host:'127.0.0.1',port:addr.port}),/closed/);
+ await assert.rejects(client.join({...opts,token:'1235',host:'127.0.0.1',port:addr.port}),/отклонил пароль/);
  await client.close();
  await client.join({...opts,token:'1234',host:'127.0.0.1',port:addr.port});
  const result=once(client,'message');host.send({type:'status',ok:true});assert.equal((await result)[0].ok,true);
@@ -34,10 +34,31 @@ test('real TCP handshake, commands deduplicated and state delivered',async t=> {
 });
 test('bad token and mismatched build cannot join',async t=> {
  const host=new Transport();t.after(()=>host.close());const addr=await host.host({...opts,port:0});
- for(const change of [{token:'wrong-token-0123456789'},{build:'different'}]) {
+ for(const [change,reason] of [[{token:'wrong-token-0123456789'},/отклонил пароль/],[{build:'different'},/Версии мода/]]) {
   const client=new Transport();t.after(()=>client.close());
-  await assert.rejects(client.join({...opts,...change,host:'127.0.0.1',port:addr.port}),/closed/);
+  await assert.rejects(client.join({...opts,...change,host:'127.0.0.1',port:addr.port}),reason);
  }
+});
+test('a TCP probe does not take the partner slot and a second partner gets a busy response',async t=>{
+ const host=new Transport(),client=new Transport(),second=new Transport();
+ t.after(()=>Promise.all([client.close(),second.close(),host.close()]));
+ const addr=await host.host({...opts,host:'0.0.0.0',port:0});
+ const target={...opts,host:'127.0.0.1',port:addr.port};
+ const probe=net.createConnection(target.port,target.host);
+ t.after(()=>probe.destroy());
+ await once(probe,'connect');
+ await client.join(target);
+ await assert.rejects(second.join(target),/уже подключён партнёр/);
+ const response=once(client,'message');
+ host.send({type:'status',ok:true});
+ assert.equal((await response)[0].ok,true);
+});
+test('a refused TCP connection keeps its system error code',async t=>{
+ const host=new Transport(),client=new Transport();
+ t.after(()=>client.close());
+ const addr=await host.host({...opts,port:0});
+ await host.close();
+ await assert.rejects(client.join({...opts,host:'127.0.0.1',port:addr.port}),{code:'ECONNREFUSED'});
 });
 test('oversized frame and malformed JSON disconnect without dispatch',async t=> {
  const host=new Transport();t.after(()=>host.close());const addr=await host.host({...opts,port:0});let messages=0;host.on('message',()=>messages++);
