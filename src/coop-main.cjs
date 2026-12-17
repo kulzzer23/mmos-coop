@@ -13,7 +13,7 @@ app.setPath('appData',path.join(profile,'appdata'));
 fs.mkdirSync(app.getPath('appData'),{recursive:true});
 app.setPath('userData',profile);
 const transport=new Transport();
-const BUILD='1.0.1-coop-0.7';
+const BUILD='1.0.1-coop-0.7.3';
 let renderer=null,mode='offline',connecting=false;
 const gamePage=pathToFileURL(path.join(__dirname,'../dist/index.html')).href;
 function isGamePage(url){return url.split(/[?#]/)[0]===gamePage;}

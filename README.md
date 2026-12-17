@@ -1,5 +1,12 @@
 # MMOS Co-op — экспериментальный прототип
 
+## 0.7.3 (MMOS 1.0.1)
+
+- Contested zones: enabling, disabling, placing and moving capture points are replayed in host order; the placement cursor stays local to the initiating player. Both UIs receive native zone/control snapshots. Capture point, enabled state, zone faction and PvP flag are checked for desync; transient capture progress is not included in this new check.
+- Includes 0.7.2: shared map dimensions exclude lazily allocated local arena/editor rows, matching native save dimensions.
+- Both players must update together. Extract the release over the existing installation, leaving `profiles` untouched, and relaunch with `Start-MMOS-Co-op.cmd`.
+- Automated tests: 45 passing. No two-live-client verification yet for these changes.
+
 Для Steam-сборки 27321324, версия игры 1.0.0. Это исходники и загрузчик, не готовый кооператив со всей функциональностью игры. Основа подхода: https://github.com/cranebeaker/coop-anything (MIT).
 
 Подготовщик копирует установленную игру в отдельную папку и изменяет только копию. Исходные файлы игры в пакет не входят. Нужны установленная игра, запущенный Steam и Node.js 22+.

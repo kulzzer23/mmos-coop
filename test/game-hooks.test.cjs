@@ -5,12 +5,23 @@ function fixture(hookSource=source){
  let rng=10,items=0,phase='active';const queued=[],snapshots=[];
  const api={recommendItem:()=>({id:++items,roll:++rng}),rollItemName:()=>++rng,suggestItemStats:()=>++rng,previewItemNames:()=>++rng,
   difficultyGateReadout:()=>({qualify:1,atLevel:1,gate:1,median:1})};
- const painted=[],decorated=[],demolished=[];
+  const painted=[],decorated=[],demolished=[];
+ const zones=[{id:1,faction:'Alliance',pvpEnabled:false},{id:2,faction:null,pvpEnabled:false}];
+ const control=(zone)=>zone.control??(zone.control={enabled:false,point:null,progress:0,challengerFaction:null});
+ const validate=(id,x,y)=>zones.some(z=>z.id===id)&&x>=0&&y>=0&&x<20&&y<20?{ok:true,point:{x:Math.floor(x)+.5,y:Math.floor(y)+.5,radius:4}}:{ok:false,reason:'outsideZone'};
+ const setCapture=(id,x,y)=>{const r=validate(id,x,y);if(r.ok){const z=zones.find(z=>z.id===id),c=control(z);c.point=r.point;c.enabled=true;c.progress=0;c.challengerFaction=null;z.pvpEnabled=true;}return r;};
+ const setContested=(id,on)=>{const z=zones.find(z=>z.id===id);if(!z)return false;const c=control(z);if(on&&!c.point)return false;c.enabled=on;c.progress=0;c.challengerFaction=null;if(on)z.pvpEnabled=true;return true;};
  const callbacks={place:()=>false,createZone:()=>false,updateZonePoints:()=>false,
   placeDecoration:(x,y,kind)=>decorated.push([x,y,kind]),
   removeTreesNear:()=>true,
-  commitEditorElevationStroke:()=>true};
- const store={api,setSnapshot:s=>snapshots.push(s),setPlacementHint(){},placeRot:0};
+    commitEditorElevationStroke:()=>true,
+  validateCapturePoint:(id,x,y)=>validate(id,x,y).ok?'':'outsideZone',
+  placeCapturePoint:(id,x,y)=>{const result=setCapture(id,x,y);if(result.ok)store.armCapturePoint(null);return result.ok;}};
+  const store={api,setSnapshot:s=>snapshots.push(s),setPlacementHint(hint){this.hint=hint;},placeRot:0,capturePointZoneId:null,
+  armCapturePoint(id){this.capturePointZoneId=id;}};
+ api.armCapturePointPlacement=id=>store.armCapturePoint(id);
+ api.cancelCapturePointPlacement=()=>store.armCapturePoint(null);
+ api.setZoneContested=(id,on)=>{if(!setContested(Number(id),on)&&on)store.armCapturePoint(id);};
  const ground={paint:(x,y,terrain)=>{painted.push([x,y,terrain]);return 'ok';},erase:()=> 'ok',
   planElevationEdit:()=>({status:'changed',cells:[],blockedCells:0}),applyElevationEdit:()=>({status:'changed'}),
   planElevationStroke:()=>({status:'changed'}),applyElevationStroke:()=>({status:'changed'})};
@@ -21,13 +32,13 @@ function fixture(hookSource=source){
  const context={useGameStore:{getState:()=>store},MOD_GAME_API_KEYS:Object.keys(api),buildInput:{callbacks},groundEditor:ground,clock,
   menuMode:false,
   finishDemolish:target=>demolished.push(target),
-  sim:{ctx:{rng:{getState:()=>rng,setState:s=>rng=s},stats:{money:800},grid,decorations:[],instances:[{blueprint:{ground:[1,1],elevation:[0,0],decor:[],trees:[]}}],mobSpawners:[],items:{defs:[]},quests:{defs:[]}},step:()=>{}},
+  sim:{ctx:{rng:{getState:()=>rng,setState:s=>rng=s},stats:{money:800,worldW:2,worldH:1},unlocks:{contestedZones:true},zones,grid,decorations:[],instances:[{blueprint:{ground:[1,1],elevation:[0,0],decor:[],trees:[]}}],mobSpawners:[],items:{defs:[]},quests:{defs:[]}},step:()=>{}},
   __mmosCoopSession:{state:()=>({phase})},dispatchEvent(){},Event:class{},
   ym:(_ctx,points)=>({ok:points.length>=3,reason:'polygon'}),G4:()=>({ok:true,reason:''}),placementHintText:s=>s,placementOpts:()=>({faction:'Alliance'}),
-  bj:()=>true,iq:()=>-1,buildFactionSnapshots:()=>['Alliance'],buildFactionChoices:()=>['Alliance']};
+  jS:(_ctx,id,x,y)=>setCapture(id,x,y),kv:(_ctx,id,on)=>setContested(id,on),i18n_default:{t:k=>k},buildZoneSnapshots:()=>structuredClone(zones),buildZoneControlSnapshots:()=>structuredClone(zones),bj:()=>true,iq:()=>-1,buildFactionSnapshots:()=>['Alliance'],buildFactionChoices:()=>['Alliance']};
  vm.runInNewContext(hookSource,context);const g=context.__mmosCoopGame;
  g.clientMode=true;g.onCommand=(name,args)=>queued.push({name,args});
- return {g,api,callbacks,queued,snapshots,rng:()=>rng,items:()=>items,fail:()=>phase='failed',painted,decorated,demolished,grid,clock,instances:context.sim.ctx.instances};
+ return {g,api,callbacks,queued,snapshots,rng:()=>rng,items:()=>items,fail:()=>phase='failed',painted,decorated,demolished,grid,clock,zones,store,unlocks:context.sim.ctx.unlocks,stats:context.sim.ctx.stats,instances:context.sim.ctx.instances};
 }
 test('recommended item and item mutations queue without touching the local world',()=>{
  const f=fixture();f.api.recommendItem({});f.api.rollItemName(1);f.api.suggestItemStats(1);
@@ -90,4 +101,66 @@ test('negative control catches recommendation incorrectly treated as local',()=>
  const broken=source.replace('|lab|suggestGearStat|','|lab|recommend|suggestGearStat|');assert.notEqual(broken,source);
  const f=fixture(broken);f.api.recommendItem({});
  assert.throws(()=>assert.equal(f.items(),0),{code:'ERR_ASSERTION'});
+});
+
+test('regression: local dungeon editor arena capacity does not desync checkpoint or later steps',()=>{
+ const host=fixture(),join=fixture();
+ for(const f of [host,join]){
+  f.stats.worldW=300;f.stats.worldH=300;
+  f.grid.width=300;f.grid.height=300;
+  f.clock.tick=8840;f.clock.currentDay=8;f.clock.paused=true;f.clock.speed=2;
+ }
+ // Exact dimensions reported in the failed 17 Dec session.
+ host.grid.height=5116;
+ assert.equal(host.g.contentParts().allocatedHeight,5116);
+ assert.equal(join.g.contentParts().allocatedHeight,300);
+ assert.equal(host.g.summary().worldHeight,300);
+ assert.equal(JSON.stringify(host.g.summary()),JSON.stringify(join.g.summary()));
+ // Arena capacity can change again during a local editor session.
+ join.grid.height=16160;
+ assert.equal(JSON.stringify(host.g.summary()),JSON.stringify(join.g.summary()));
+ // A real mainland size mismatch still fails the equality check.
+ join.stats.worldH=400;
+ assert.notEqual(JSON.stringify(host.g.summary()),JSON.stringify(join.g.summary()));
+ // A real blueprint change still fails even if the arena is local.
+ join.stats.worldH=300;join.instances[0].blueprint.ground[0]=8;
+ assert.notEqual(JSON.stringify(host.g.summary()),JSON.stringify(join.g.summary()));
+});
+test('contested first placement uses local arming but shared authoritative tower commit from either player',()=>{
+ const host=fixture(),join=fixture();
+ const replay=origin=>{for(const {name,args} of origin.queued.splice(0)){host.g.command(name,args);join.g.command(name,args);}};
+ for(const [origin,other,id] of [[host,join,1],[join,host,2]]){
+  origin.api.setZoneContested(String(id),true);
+  assert.equal(origin.store.capturePointZoneId,String(id));assert.equal(other.store.capturePointZoneId,null);
+  replay(origin);assert.equal(other.store.capturePointZoneId,null);assert.equal(origin.zones[id-1].control.enabled,false);
+  assert.equal(origin.callbacks.placeCapturePoint(id,-1,3),false);assert.equal(origin.queued.length,0);
+  assert.equal(origin.store.hint,'outsideZone');
+  assert.equal(origin.callbacks.placeCapturePoint(id,6.5,7.5),true);
+  assert.equal(origin.zones[id-1].control.point,null);assert.equal(other.zones[id-1].control.point,null);
+  assert.equal(origin.queued[0].name,'@capturePoint');replay(origin);
+  assert.deepEqual(host.zones,join.zones);assert.deepEqual(origin.zones[id-1].control.point,{x:6.5,y:7.5,radius:4});
+  assert.equal(origin.zones[id-1].control.enabled,true);assert.equal(origin.zones[id-1].pvpEnabled,true);
+  assert.equal(origin.store.capturePointZoneId,null);assert.equal(other.store.capturePointZoneId,null);
+  assert(host.snapshots.at(-1).zoneControls);assert(join.snapshots.at(-1).zoneControls);
+  assert.equal(host.g.contentHash(),join.g.contentHash());
+ }
+ // Both can arm independent zones; a partner's commit does not cancel the other tool.
+ host.api.armCapturePointPlacement('1');join.api.armCapturePointPlacement('2');
+ assert.equal(host.queued.length,0);assert.equal(join.queued.length,0);
+ join.callbacks.placeCapturePoint(2,10.5,11.5);replay(join);
+ assert.equal(host.store.capturePointZoneId,'1');assert.equal(join.store.capturePointZoneId,null);
+ assert.deepEqual(host.zones,join.zones);host.api.cancelCapturePointPlacement();assert.equal(host.queued.length,0);
+ join.api.setZoneContested('2',false);replay(join);assert.equal(host.zones[1].control.enabled,false);
+ assert.deepEqual(host.zones[1].control.point,{x:10.5,y:11.5,radius:4});
+ host.api.setZoneContested('2',true);replay(host);assert.equal(join.zones[1].control.enabled,true);
+ assert.equal(host.store.capturePointZoneId,null);assert.deepEqual(host.zones,join.zones);
+ const hash=join.g.contentHash();join.zones[1].control.point.x=12.5;assert.notEqual(join.g.contentHash(),hash);
+});
+test('contested rejects malformed, locked and inactive capture commands without mutating zones',()=>{
+ const f=fixture();assert.throws(()=>f.g.command('@capturePoint',[1,Infinity,1]),/Invalid capture point/);
+ assert.throws(()=>f.g.command('setZoneContested',['oops',true]),/Invalid contested zone command/);
+ f.unlocks.contestedZones=false;assert.equal(f.callbacks.placeCapturePoint(1,1,1),false);
+ assert.equal(f.g.command('@capturePoint',[1,1,1]),false);assert.equal(f.zones[0].control,undefined);
+ f.unlocks.contestedZones=true;f.fail();assert.equal(f.callbacks.placeCapturePoint(1,1,1),false);assert.equal(f.queued.length,0);
+ f.g.clientMode=false;assert.equal(f.callbacks.placeCapturePoint(1,1,1),true);assert.equal(f.zones[0].control.enabled,true);
 });

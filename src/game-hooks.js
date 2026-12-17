@@ -3,7 +3,7 @@
 {
   const originalApi = useGameStore.getState().api;
   const allowed = new Set(MOD_GAME_API_KEYS);
-  const custom = ['@place','@zonePoints','@placeDecoration','@removeTreesNear','@finishDemolish',
+  const custom = ['@place','@zonePoints','@capturePoint','@placeDecoration','@removeTreesNear','@finishDemolish',
     '@paint','@eraseTerrain','@elevationEdit','@elevationStroke','@editorApi','@editorStroke','@reopenFamily'];
   for(const name of custom) allowed.add(name);
   const localOnly = /^(get|plan|preview|is|can|list|select|focus|open|visit|returnTo|arm|cancel.*Placement|resolveForum|requestForum|lab|suggestGearStat|gearRoleGuess|gearPlanDefaults|abilityStrength|kitStrength|gearStrength|typicalItemDamage|itemReferences|recipeEconomics|wholeWorld|export|prepareContentPack|worldMapExport|packRevisionDraft|contentPackTierOmissions|mobDefCampTier|dropTableGold|wealthSatisfies|setPlacing|difficultyGateReadout|difficultyTierDeleteCounts|playerGearScoreByLevel|gearPowerBand|achievementQualifiers|pveSeasonStandings|defaultPvpReportFilter|searchPlaces|forecastExpansion|landOffer|frontierGiftPlacement|realmGatePlacement|classAdoption|subclassAdoption|adventurerGen)/;
@@ -114,6 +114,35 @@
       return this.summary();
     },
     command(name, args) {
+      if(name==='@capturePoint') {
+        if(!Array.isArray(args)||args.length!==3||!Number.isSafeInteger(args[0])||args[0]<1||
+          !Number.isFinite(args[1])||!Number.isFinite(args[2]))throw new Error('Invalid capture point');
+        const [id,x,y]=args;
+        if(!sim.ctx.unlocks.contestedZones)return false;
+        // Native simulation decides validity and updates the zone, tower and grid.
+        const result=jS(sim.ctx,id,x,y),store=useGameStore.getState();
+        const placing=String(store.capturePointZoneId)===String(id);
+        if(!result.ok){
+          if(placing)store.setPlacementHint(i18n_default.t('zones.capturePointFail.'+result.reason,{ns:'ui'}));
+          return false;
+        }
+        // Never cancel the other player's unrelated placement tool.
+        if(placing){store.armCapturePoint(null);store.setPlacementHint('');}
+        store.setSnapshot({zones:buildZoneSnapshots(),zoneControls:buildZoneControlSnapshots(sim.ctx)});
+        return true;
+      }
+      if(name==='setZoneContested') {
+        if(!Array.isArray(args)||args.length!==2||typeof args[0]!=='string'||!Number.isSafeInteger(Number(args[0]))||
+          Number(args[0])<1||typeof args[1]!=='boolean')throw new Error('Invalid contested zone command');
+        const [id,on]=args;
+        if(!sim.ctx.unlocks.contestedZones)return false;
+        // The native API arms the local UI when no point exists. Do only the
+        // shared simulation mutation here; arming belongs to the initiating seat.
+        const result=kv(sim.ctx,Number(id),on),store=useGameStore.getState();
+        if(!on&&store.capturePointZoneId===id)store.armCapturePoint(null);
+        store.setSnapshot({zones:buildZoneSnapshots(),zoneControls:buildZoneControlSnapshots(sim.ctx)});
+        return result;
+      }
       if(name==='@zonePoints') {
         if(!Array.isArray(args)||args.length!==2||!Number.isInteger(args[0])||!Array.isArray(args[1])||args[1].length<3||args[1].length>4096||
           args[1].some(p=>!p||!Number.isFinite(p.x)||!Number.isFinite(p.y)))throw new Error('Invalid zone polygon');
@@ -222,6 +251,12 @@
       if(!Number.isFinite(state))throw new Error('Invalid shared RNG state');
       sim.ctx.rng.setState(state);
     },
+    worldDimensions() {
+      // Native saveGame serializes the persistent mainland, not the lazily
+      // allocated arena/editor rows. Match its exact dimension calculation.
+      const {grid,stats}=sim.ctx;
+      return {worldWidth:Math.min(stats.worldW,grid.width),worldHeight:Math.min(stats.worldH,grid.height)};
+    },
     contentParts() {
       const grid=sim.ctx.grid;
       const hashArray=values=>{
@@ -252,8 +287,16 @@
         }
         imix(blueprint.decor?.length||0);imix(blueprint.trees?.length||0);
       }
+      // Hash persistent contested-zone data, not the local placement ghost or
+      // transient capture progress (which native checkpoints can reset).
+      const contested=(sim.ctx.zones||[]).filter(z=>z.control?.point||z.control?.enabled)
+        .map(z=>[z.id,z.control.enabled,z.control.point?.x??null,z.control.point?.y??null,
+          z.control.point?.radius??null,z.faction??null,z.pvpEnabled??false])
+        .sort((a,b)=>a[0]-b[0]);
       return {ground:hashArray(grid.ground||[]),elevation:hashArray(grid.elevation||[]),
+        contested:hashText(JSON.stringify(contested)),contestedCount:contested.length,
         decorations:dh>>>0,instances:ih>>>0,decorCount:decorations.length,instanceCount:instances.length,
+        allocatedWidth:grid.width,allocatedHeight:grid.height,
         groundLength:(grid.ground||[]).length,elevationLength:(grid.elevation||[]).length,
         version:grid.version||0,elevationVersion:grid.elevationVersion||0};
     },
@@ -263,12 +306,12 @@
       const mix=value=>{h^=(value|0);h=Math.imul(h,16777619);};
       // sim.ctx.grid/decorations describe the ACTIVE space. Two seats may be in
       // different spaces (one edits a dungeon while the other stays on the map),
-      // so only space-independent instance blueprints are compared here.
-      mix(parts.instances);mix(parts.instanceCount);
+      // so compare space-independent instance blueprints and contested control.
+      mix(parts.instances);mix(parts.instanceCount);mix(parts.contested);mix(parts.contestedCount);
       return h>>>0;
     },
     summary() {return {tick:clock.tick,day:clock.currentDay,rng:sim.ctx.rng.getState(),
-      worldWidth:sim.ctx.grid.width,worldHeight:sim.ctx.grid.height,
+      ...this.worldDimensions(),
       menu:menuMode,spawners:sim.ctx.mobSpawners.length,items:sim.ctx.items?.defs?.length,
       quests:sim.ctx.quests?.defs?.length,paused:clock.paused,speed:clock.speed,
       content:this.contentHash()};},
@@ -287,6 +330,11 @@
     if(typeof originals[name]!=='function')continue;
     originalApi[name]=function(...args){
       if(!dispatching && bridge.clientMode && bridge.onCommand){
+        if(name==='setZoneContested'&&args[1]===true&&bridge.acceptsCommands()){
+          const zone=sim.ctx.zones.find(z=>String(z.id)===args[0]);
+          if(zone&&!zone.control?.point&&sim.ctx.unlocks.contestedZones)
+            originals.armCapturePointPlacement.call(this,args[0]);
+        }
         if(editorApi.has(name)) return bridge.onCommand('@editorApi',[name,args,bridge.editorState()]);
         return bridge.onCommand(name,args);
       }
@@ -337,6 +385,19 @@
       return true;
     }
     return nativeCreateZone.call(this,points);
+  };
+  // Map click bypasses MOD_GAME_API_KEYS in the native game. Queue the zone ID
+  // and snapped world coordinates, then replay on both seats in host order.
+  const nativePlaceCapturePoint=buildInput.callbacks.placeCapturePoint;
+  buildInput.callbacks.placeCapturePoint=function(id,x,y){
+    if(sendable()){
+      if(!bridge.acceptsCommands()||!sim.ctx.unlocks.contestedZones)return false;
+      const hint=buildInput.callbacks.validateCapturePoint(id,x,y);
+      if(hint){useGameStore.getState().setPlacementHint(hint);return false;}
+      bridge.onCommand('@capturePoint',[id,x,y]);
+      return true;
+    }
+    return nativePlaceCapturePoint.call(this,id,x,y);
   };
   const nativeUpdateZonePoints=buildInput.callbacks.updateZonePoints;
   buildInput.callbacks.updateZonePoints=function(id,points){
